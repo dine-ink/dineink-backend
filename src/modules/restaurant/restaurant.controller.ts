@@ -243,7 +243,7 @@ export const updateRestaurantLogo = async (req: any, res: Response) => {
 
 export const createStaff = async (req: any, res: Response) => {
   try {
-    const staff = await createStaffService(req.user.restaurantId, req.body);
+    const staff = await createStaffService(req.user.restaurantId, req.body, req.user.role);
     return res.status(201).json({ success: true, data: staff });
   } catch (error: any) {
     return handleError(error, res);
@@ -253,7 +253,7 @@ export const createStaff = async (req: any, res: Response) => {
 export const updateStaff = async (req: any, res: Response) => {
   try {
     const userId = Number(req.params.id);
-    const staff = await updateStaffService(req.user.restaurantId, userId, req.body);
+    const staff = await updateStaffService(req.user.restaurantId, userId, req.body, req.user.role);
     return res.status(200).json({ success: true, data: staff });
   } catch (error: any) {
     return handleError(error, res);

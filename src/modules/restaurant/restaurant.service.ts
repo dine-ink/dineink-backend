@@ -501,9 +501,15 @@ export const createRestaurantTableService = async (callerRestaurantId: number, b
   return table;
 };
 
-export const createStaffService = async (callerRestaurantId: number, data: any) => {
+export const createStaffService = async (callerRestaurantId: number, data: any, callerRole?: string) => {
   if (data.hasLogin && (!data.password || data.password.length < 6)) {
     throw new Error("Password must be at least 6 characters for staff with login access");
+  }
+  // A manager may run day-to-day staff admin but must not be able to mint an
+  // owner. callerRole is only passed by the restaurant-app surface; the internal
+  // console (a trusted admin) calls without it and is intentionally unrestricted.
+  if (callerRole === "MANAGER" && data.role === "OWNER") {
+    throw new ForbiddenError("Only an owner can create an owner account");
   }
   // A staff member's branch, if given, must belong to the caller's own
   // restaurant — never trust a client-supplied restaurantId for the new hire.
@@ -530,25 +536,44 @@ export const createStaffService = async (callerRestaurantId: number, data: any) 
   });
 };
 
-export const updateStaffService = async (callerRestaurantId: number, userId: number, data: any) => {
-  const target = await prisma.user.findUnique({ where: { id: userId }, select: { restaurantId: true } });
+export const updateStaffService = async (
+  callerRestaurantId: number,
+  userId: number,
+  data: any,
+  callerRole?: string,
+) => {
+  const target = await prisma.user.findUnique({ where: { id: userId }, select: { restaurantId: true, role: true } });
   if (!target || target.restaurantId !== callerRestaurantId) throw new ForbiddenError("You do not have access to this staff member");
+
+  // A manager may edit staff but not the owner, and may not promote anyone to
+  // owner (which would also let them demote/overwrite the real owner). The
+  // internal console calls without callerRole and stays unrestricted.
+  if (callerRole === "MANAGER") {
+    if (target.role === "OWNER") throw new ForbiddenError("Only an owner can edit the owner account");
+    if (data.role === "OWNER") throw new ForbiddenError("Only an owner can assign the owner role");
+  }
+
   if (data.branchId) {
     const branch = await prisma.branch.findUnique({ where: { id: Number(data.branchId) }, select: { restaurantId: true } });
     if (!branch || branch.restaurantId !== callerRestaurantId) throw new ForbiddenError("You do not have access to this branch");
   }
-  const updateData: any = {
-    name: data.name,
-    email: normalizeEmail(data.email) || null,
-    phone: data.phone || null,
-    role: data.role || "STAFF",
-    hasLogin: data.hasLogin ?? false,
-    salary: data.salary ? Number(data.salary) : null,
-    joiningDate: data.joiningDate ? new Date(data.joiningDate) : null,
-    shift: data.shift || null,
-    department: data.department || null,
-    branchId: data.branchId ? Number(data.branchId) : null,
-  };
+
+  // A partial patch: only columns the caller actually sent are changed. The old
+  // version rewrote every field from `data`, so a caller that sent just one
+  // field (the POS staff edit, a branch reassignment) silently blanked role,
+  // login access, salary, department and more back to their defaults.
+  const updateData: any = {};
+  if (data.name !== undefined) updateData.name = data.name;
+  if (data.email !== undefined) updateData.email = normalizeEmail(data.email) || null;
+  if (data.phone !== undefined) updateData.phone = data.phone || null;
+  if (data.role !== undefined) updateData.role = data.role || "STAFF";
+  if (data.hasLogin !== undefined) updateData.hasLogin = data.hasLogin;
+  if (data.salary !== undefined) updateData.salary = data.salary ? Number(data.salary) : null;
+  if (data.joiningDate !== undefined) updateData.joiningDate = data.joiningDate ? new Date(data.joiningDate) : null;
+  if (data.shift !== undefined) updateData.shift = data.shift || null;
+  if (data.department !== undefined) updateData.department = data.department || null;
+  if (data.branchId !== undefined) updateData.branchId = data.branchId ? Number(data.branchId) : null;
+  if (data.isActive !== undefined) updateData.isActive = data.isActive;
   if (data.password) updateData.password = await bcrypt.hash(data.password, 10);
   return prisma.user.update({ where: { id: userId }, data: updateData });
 };

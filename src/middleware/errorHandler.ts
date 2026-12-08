@@ -26,7 +26,54 @@ export const notFoundHandler = (req: Request, res: Response) => {
  * caller deserves. Everything else about a Prisma error — the query text, the
  * column names — stays server-side.
  */
+const SOCKET_FAILURES = new Set([
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "ETIMEDOUT",
+  "ENOTFOUND",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "EAI_AGAIN",
+  "EPIPE",
+]);
+
+const isConnectionFailure = (err: any): boolean => {
+  if (err?.name === "PrismaClientInitializationError") return true;
+  const code = err?.code;
+  if (typeof code !== "string") return false;
+  return (
+    /^P1\d{3}$/.test(code) ||
+    SOCKET_FAILURES.has(code) ||
+    /^08\w{3}$/.test(code) ||
+    code === "57P01" ||
+    code === "57P02" ||
+    code === "57P03" ||
+    code === "53300"
+  );
+};
+
 const fromPrisma = (err: any): ApiError | null => {
+  // Connection-level failures — the database is down, unreachable, or timed
+  // out. These are an outage, not a bad request: say so, with a 503 the
+  // frontends can treat as "try again", and keep the query text and file path
+  // Prisma puts in its message out of the response. Before this the sign-in
+  // card showed "Invalid prisma.user.findFirst() invocation in C:\...\auth.
+  // service.ts:54" when the local database container was simply not running.
+  //
+  // Three shapes, because the pg driver adapter passes the driver's own code
+  // through as `err.code` rather than translating it:
+  //   - Prisma's own P1xxx family (engine/connection), and the client's
+  //     initialization error, which carries no code at all;
+  //   - Node socket errors from pg: ECONNREFUSED, ECONNRESET, ETIMEDOUT...
+  //   - Postgres SQLSTATE class 08 (connection exception), 57P0x (server
+  //     shutting down / cannot connect now) and 53300 (too many connections).
+  if (isConnectionFailure(err)) {
+    return new ApiError(
+      503,
+      "DATABASE_UNAVAILABLE",
+      "The server cannot reach its database right now. Please try again in a moment.",
+    );
+  }
   switch (err?.code) {
     case "P2002": {
       const target = Array.isArray(err.meta?.target) ? err.meta.target.join(", ") : undefined;
