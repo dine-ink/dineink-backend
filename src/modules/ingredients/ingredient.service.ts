@@ -117,7 +117,27 @@ export const saveIngredients = async (
     if (existingMap.has(name)) {
       toUpdate.push({ id: existingMap.get(name), quantity, unit, purchasePrice, pricePerUnit, reorderLevel, categoryId });
     } else {
-      toCreate.push({ name, restaurantId, categoryId, quantity, unit, purchasePrice, pricePerUnit, reorderLevel, isAiGenerated: true });
+      // Provenance comes from the caller. This was hardcoded `true`, and this
+      // endpoint serves BOTH the AI generator and the owner typing rows into
+      // the Ingredients tab by hand — so every hand-entered ingredient was
+      // stored as AI-generated, and the "AI Generated" badge on that screen
+      // could never be trusted. The client tracked provenance in session state
+      // to work around it, which meant the badge reverted to a lie on reload.
+      //
+      // Defaults to `true` when the caller says nothing, matching both the
+      // column default and the previous behaviour, so existing clients that do
+      // not send the flag are unaffected.
+      toCreate.push({
+        name,
+        restaurantId,
+        categoryId,
+        quantity,
+        unit,
+        purchasePrice,
+        pricePerUnit,
+        reorderLevel,
+        isAiGenerated: item.isAiGenerated ?? true,
+      });
     }
   }
 
