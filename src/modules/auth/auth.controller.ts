@@ -34,12 +34,20 @@ export const login = async (req: Request, res: Response, next: NextFunction) => 
     // shared handler rather than flattening every failure to a bare 400, which
     // is what the rest of this module still does.
     if (error instanceof ApiError) return next(error);
+    // A Prisma failure is never the caller's fault, and its message names the
+    // source file, line and query. The shared handler maps a database outage
+    // to a 503 and everything else to a logged 500 with a correlation id.
+    if (isPrismaError(error)) return next(error);
     return res.status(400).json({
       success: false,
       message: error.message,
     });
   }
 };
+
+/** Every Prisma error class carries `clientVersion`; plain Errors never do. */
+const isPrismaError = (error: any) =>
+  typeof error?.clientVersion === "string" || /^PrismaClient/.test(error?.name ?? "");
 
 export const signup = async (req: Request, res: Response) => {
   try {
